@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# cached market data (re-downloaded on first run)
+data/prices.csv
