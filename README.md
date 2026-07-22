@@ -10,7 +10,7 @@ long-short backtest on real US equity data.
 | Path | Purpose |
 |------|---------|
 | `alpha101/operators.py` | The paper's operator set (`rank`, `ts_rank`, `decay_linear`, `indneutralize`, ...) as vectorized pandas/numpy functions |
-| `alpha101/alphas.py` | All 101 alphas, transcribed 1:1 from Appendix A.1; each docstring quotes the original formula |
+| `alpha101/alphas.py` | All 101 alphas, transcribed 1:1 from Appendix A.1; each docstring quotes the original formula, describes in plain English what the factor measures, and explains why it matters |
 | `alpha101/universe.py` | 74 liquid US large caps with sector/industry labels for the `IndNeutralize` alphas |
 | `alpha101/data.py` | yfinance data loading + the paper's input fields (`vwap`, `adv{d}`, `cap`, ...) |
 | `alpha101/backtest.py` | Rank-demeaned dollar-neutral long-short backtest with Sharpe/IC/turnover metrics |
@@ -38,6 +38,29 @@ python -m pytest tests/          # run the test suite
   not as a live-trading claim.
 
 See [`results/REPORT.md`](results/REPORT.md) for the full ranked table.
+
+## Understanding each factor
+
+Every alpha in [`alpha101/alphas.py`](alpha101/alphas.py) is documented inline
+with three things: the original formula from the paper, a plain-English
+description of **what** the factor measures, and a **"Why it matters"** note on
+the economic intuition it is trying to capture (crowding, mean reversion,
+momentum exhaustion, liquidity lead-lag, and so on). Read the docstring above
+any `alphaNNN` function to understand that signal without decoding the
+pseudocode. For example:
+
+```python
+def alpha003(d: Inputs):
+    """(-1 * correlation(rank(open), rank(volume), 10))
+
+    Negated 10-day correlation between the cross-sectional rank of the open and
+    the rank of volume.
+
+    Why it matters: This is the canonical price-volume divergence test: a rally
+    that needs heavy volume to sustain itself is weak, so the alpha prefers
+    names rising on light volume.
+    """
+```
 
 ## Implementation notes / deviations from the paper
 
