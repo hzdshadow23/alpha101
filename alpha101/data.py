@@ -24,7 +24,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from .universe import UNIVERSE, TICKERS
+from .universe import UNIVERSE, TICKERS, get_universe
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
@@ -55,15 +55,21 @@ class Inputs:
         return self._adv_cache[d]
 
 
-def download_prices(start: str, end: str, cache: bool = True) -> pd.DataFrame:
-    """Download daily OHLCV for the universe, caching to data/prices.csv."""
-    cache_path = os.path.join(DATA_DIR, "prices.csv")
+def _suffix(universe_name: str) -> str:
+    """Cache-file suffix so different universes never share a cache."""
+    return "" if universe_name == "core" else f"_{universe_name}"
+
+
+def download_prices(start: str, end: str, tickers, universe_name: str = "core",
+                    cache: bool = True) -> pd.DataFrame:
+    """Download daily OHLCV for `tickers`, caching per universe under data/."""
+    cache_path = os.path.join(DATA_DIR, f"prices{_suffix(universe_name)}.csv")
     if cache and os.path.exists(cache_path):
         return pd.read_csv(cache_path, header=[0, 1], index_col=0, parse_dates=True)
 
     import yfinance as yf
 
-    raw = yf.download(TICKERS, start=start, end=end, auto_adjust=True,
+    raw = yf.download(tickers, start=start, end=end, auto_adjust=True,
                       progress=False, group_by="column")
     raw = raw.dropna(how="all")
     if cache:
@@ -72,14 +78,14 @@ def download_prices(start: str, end: str, cache: bool = True) -> pd.DataFrame:
     return raw
 
 
-def fetch_market_caps() -> pd.Series:
+def fetch_market_caps(tickers, universe_name: str = "core") -> pd.Series:
     """Fetch a static market-cap snapshot per ticker, cached to CSV.
 
     Only Alpha#56 uses cap, and only through a cross-sectional rank, so a
     snapshot is an acceptable approximation. Falls back to a price-based
     proxy for tickers where the request fails.
     """
-    cache_path = os.path.join(DATA_DIR, "market_caps.csv")
+    cache_path = os.path.join(DATA_DIR, f"market_caps{_suffix(universe_name)}.csv")
     if os.path.exists(cache_path):
         s = pd.read_csv(cache_path, index_col=0).iloc[:, 0]
         s.index.name = None
@@ -88,7 +94,7 @@ def fetch_market_caps() -> pd.Series:
     import yfinance as yf
 
     caps = {}
-    for t in TICKERS:
+    for t in tickers:
         try:
             caps[t] = float(yf.Ticker(t).fast_info["marketCap"])
         except Exception:
@@ -99,12 +105,16 @@ def fetch_market_caps() -> pd.Series:
     return s
 
 
-def load_inputs(start: str = "2020-01-01", end: str = "2026-07-01") -> Inputs:
-    raw = download_prices(start, end)
+def load_inputs(start: str = "2020-01-01", end: str = "2026-07-01",
+                universe: str = "core") -> Inputs:
+    """Load market inputs for a named universe ("core" or "qqq")."""
+    mapping = get_universe(universe)
+    tickers = sorted(mapping)
+    raw = download_prices(start, end, tickers, universe_name=universe)
 
     def wide(fieldname: str) -> pd.DataFrame:
         df = raw[fieldname].copy()
-        return df.reindex(columns=TICKERS)
+        return df.reindex(columns=tickers)
 
     open_, high, low = wide("Open"), wide("High"), wide("Low")
     close, volume = wide("Close"), wide("Volume")
@@ -112,16 +122,16 @@ def load_inputs(start: str = "2020-01-01", end: str = "2026-07-01") -> Inputs:
     vwap = (high + low + close) / 3.0
     returns = close.pct_change()
 
-    caps = fetch_market_caps()
+    caps = fetch_market_caps(tickers, universe_name=universe)
     proxy = (close * volume).rolling(20).mean().iloc[-1]
     caps = caps.fillna(proxy)
     cap = pd.DataFrame(
-        np.tile(caps.reindex(TICKERS).to_numpy(), (len(close), 1)),
-        index=close.index, columns=TICKERS,
+        np.tile(caps.reindex(tickers).to_numpy(), (len(close), 1)),
+        index=close.index, columns=tickers,
     )
 
-    sector = pd.Series({t: UNIVERSE[t][0] for t in TICKERS})
-    industry = pd.Series({t: UNIVERSE[t][1] for t in TICKERS})
+    sector = pd.Series({t: mapping[t][0] for t in tickers})
+    industry = pd.Series({t: mapping[t][1] for t in tickers})
 
     return Inputs(open=open_, high=high, low=low, close=close, volume=volume,
                   vwap=vwap, returns=returns, cap=cap,
